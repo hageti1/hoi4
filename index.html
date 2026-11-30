@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>HOI4風 2026 P2P Grand Strategy - 政治体制実装版</title>
+<script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+<style>
+  :root {
+    --bg-dark: #14171a;
+    --panel-bg: rgba(24, 28, 32, 0.95);
+    --border-gold: #8c734b;
+    --text-main: #e2e6ea;
+    --accent-blue: #3a7ca5;
+    --accent-red: #a53a3a;
+    --accent-green: #2e7d32;
+    --accent-purple: #7d3c98;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  body, html {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background-color: var(--bg-dark); color: var(--text-main);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden; touch-action: none;
+  }
+
+  #topbar {
+    position: fixed; top: 0; left: 0; right: 0; height: 54px;
+    background: var(--panel-bg); border-bottom: 2px solid var(--border-gold);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 12px; z-index: 100; font-size: 13px; font-weight: bold;
+  }
+  .stat-group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .stat { background: #0d0f12; padding: 4px 8px; border: 1px solid #444; border-radius: 4px; }
+  #date-display { color: #f0c674; font-size: 14px; }
+
+  #map-canvas {
+    position: absolute; top: 54px; left: 0; width: 100%; height: calc(100% - 54px);
+    background: #1b2631;
+  }
+
+  .modal-overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.88);
+    display: flex; align-items: center; justify-content: center; z-index: 200;
+  }
+  .modal-box {
+    background: var(--panel-bg); border: 2px solid var(--border-gold);
+    padding: 20px; border-radius: 8px; width: 92%; max-width: 480px; text-align: center;
+    max-height: 90vh; overflow-y: auto;
+  }
+  .modal-box h2 { margin-top: 0; color: #f0c674; font-size: 19px; }
+  input[type="text"] {
+    width: 100%; padding: 12px; margin: 8px 0; font-size: 16px;
+    background: #0d0f12; border: 1px solid var(--border-gold); color: #fff; border-radius: 4px;
+  }
+  button {
+    background: #2c353d; color: #fff; border: 1px solid var(--border-gold);
+    padding: 10px 14px; font-size: 13px; border-radius: 4px; cursor: pointer;
+    margin: 4px; font-weight: bold; touch-action: manipulation;
+  }
+  button:active { background: var(--border-gold); color: #000; }
+  button.primary { background: #3b5998; }
+  button.save-btn { background: var(--accent-green); border-color: #66bb6a; }
+  button.regime-btn { background: #5b2c6f; border-color: #af7ac5; }
+
+  .regime-card {
+    background: #0d0f12; border: 1px solid #555; border-radius: 6px;
+    padding: 12px; margin: 8px 0; text-align: left; cursor: pointer;
+  }
+  .regime-card.selected {
+    border: 2px solid #f0c674; background: #1f2429;
+  }
+  .regime-title { font-size: 15px; font-weight: bold; color: #f0c674; margin-bottom: 4px; }
+  .regime-buff { font-size: 12px; color: #7dcea0; }
+  .regime-debuff { font-size: 12px; color: #f1948a; }
+
+  #action-panel {
+    position: fixed; bottom: 15px; left: 15px; right: 15px;
+    background: var(--panel-bg); border: 2px solid var(--border-gold);
+    padding: 14px; border-radius: 8px; display: none;
+    justify-content: space-between; align-items: center; z-index: 100;
+    flex-wrap: wrap; gap: 8px;
+  }
+  .prov-info h3 { margin: 0 0 4px 0; color: #f0c674; font-size: 16px; }
+  .prov-info p { margin: 0; font-size: 13px; color: #bbb; }
+  .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+  #log-box {
+    position: fixed; top: 64px; right: 10px; width: 250px; max-height: 150px;
+    background: rgba(0,0,0,0.65); border: 1px solid #444; padding: 8px;
+    font-size: 11px; overflow-y: auto; pointer-events: none; border-radius: 4px;
+  }
+</style>
+</head>
+<body>
+
+<!-- 初期接続モーダル -->
+<div id="p2p-modal" class="modal-overlay">
+  <div class="modal-box">
+    <h2>2026年 現代戦P2P (WebRTC)</h2>
+    <p style="font-size:12px; color:#ccc;">政治体制選択・P2P対戦・ブラウザ保存対応</p>
+    
+    <div style="background:#0d0f12; padding:10px; border-radius:4px; margin-bottom:12px;">
+      <div style="font-size:11px; color:#aaa;">あなたのID (ホスト用):</div>
+      <div id="my-id" style="font-size:18px; font-weight:bold; color:#f0c674; margin-top:4px;">生成中...</div>
+    </div>
+
+    <div style="text-align:left; margin-bottom:10px;">
+      <div style="font-size:12px; color:#f0c674; font-weight:bold; margin-bottom:4px;">1. 初期政治体制を選択:</div>
+      <div id="regime-select-list"></div>
+    </div>
+
+    <button class="primary" onclick="startAsHost(false)">新規ホスト開始 (青陣営)</button>
+    <button class="save-btn" id="load-host-btn" onclick="startAsHost(true)" style="display:none;">💾 保存データから再開</button>
+    <button onclick="startSolo()" style="background:#555;">ソロ演習モード</button>
+
+    <hr style="border-color:#444; margin:14px 0;">
+    <input type="text" id="peer-id-input" placeholder="相手のIDを入力 (例: hoi26-1234)">
+    <button onclick="connectToHost()">ゲストとして参加 (赤陣営)</button>
+  </div>
+</div>
+
+<!-- 体制変更（クーデター/政治改革）モーダル -->
+<div id="regime-modal" class="modal-overlay" style="display:none;">
+  <div class="modal-box">
+    <h2>🏛️ 政治体制の転換（政治力 150消費）</h2>
+    <p style="font-size:12px; color:#ccc;">現在の体制を転換し、国家バフを切り替えます。</p>
+    <div id="regime-change-list"></div>
+    <button onclick="closeRegimeModal()" style="background:#555; margin-top:10px;">閉じる</button>
+  </div>
+</div>
+
+<!-- トップバー -->
+<div id="topbar">
+  <div class="stat-group">
+    <div class="stat" id="faction-badge">陣営: 未定</div>
+    <button class="regime-btn" id="regime-badge" onclick="openRegimeModal()" style="padding:4px 8px; font-size:12px;">👑 体制: 民主主義</button>
+    <div class="stat">🏛️ 政治力: <span id="pp-val">100</span></div>
+    <div class="stat">🪖 人的: <span id="mp-val">500K</span></div>
+  </div>
+  <div class="stat-group">
+    <div id="date-display">2026.11.30 08:00</div>
+    <button id="speed-btn" onclick="togglePause()" style="padding:4px 8px; font-size:12px;">⏸ 停止</button>
+    <button class="save-btn" onclick="saveGame(false)" style="padding:4px 8px; font-size:12px;">💾 保存</button>
+    <button onclick="resetSaveData()" style="padding:4px 8px; font-size:12px; background:#600;">🗑️</button>
+  </div>
+</div>
+
+<div id="log-box"></div>
+<canvas id="map-canvas"></canvas>
+
+<!-- 下部アクションパネル -->
+<div id="action-panel">
+  <div class="prov-info">
+    <h3 id="prov-name">プロヴィンス名</h3>
+    <p id="prov-detail">支配国: - | 師団数: 0</p>
+  </div>
+  <div class="actions" id="action-buttons"></div>
+</div>
+
+<script>
+const SAVE_KEY = "hoi4_2026_p2p_save_v2";
+
+// --- 政治体制データ（HoI4イデオロギー準拠） ---
+const REGIMES = {
+  DEMOCRACY: {
+    id: "DEMOCRACY",
+    icon: "🕊️",
+    name: "立憲民主主義",
+    titleBlue: "日本国 / 環太平洋連合",
+    titleRed: "自由中華連邦",
+    ppGainMult: 1.4,
+    mpGainMult: 1.0,
+    atkMult: 1.0,
+    defMult: 1.15,
+    deployCost: 30,
+    buffText: "政治力獲得 +40% / 防衛戦闘力 +15%",
+    debuffText: "師団配備コスト標準 (30 PP)"
+  },
+  MONARCHY: {
+    id: "MONARCHY",
+    icon: "👑",
+    name: "帝政・王政復古（非同盟）",
+    titleBlue: "大日本帝国（立憲帝政）",
+    titleRed: "中華帝国（洪憲帝政）",
+    ppGainMult: 1.25,
+    mpGainMult: 1.25,
+    atkMult: 1.15,
+    defMult: 1.15,
+    deployCost: 25,
+    buffText: "攻防戦闘力 +15% / 政治力・人的 +25%",
+    debuffText: "バランス型（特化バフなし）"
+  },
+  FASCISM: {
+    id: "FASCISM",
+    icon: "⚡",
+    name: "国家総動員体制（ファシズム）",
+    titleBlue: "皇道維新政府",
+    titleRed: "大中華国家社会主義国",
+    ppGainMult: 1.0,
+    mpGainMult: 1.6,
+    atkMult: 1.30,
+    defMult: 0.95,
+    deployCost: 20,
+    buffText: "攻撃力 +30% / 人的 +60% / 徴兵コスト減 (20 PP)",
+    debuffText: "防衛戦闘力 -5%"
+  },
+  COMMUNISM: {
+    id: "COMMUNISM",
+    icon: "🚩",
+    name: "人民共和制（共産主義）",
+    titleBlue: "日本人民共和国",
+    titleRed: "中華人民共和国（戦時体制）",
+    ppGainMult: 1.1,
+    mpGainMult: 1.8,
+    atkMult: 1.10,
+    defMult: 1.25,
+    deployCost: 18,
+    buffText: "人的資源 +80% / 防衛力 +25% / 最安徴兵 (18 PP)",
+    debuffText: "政治力獲得 +10%のみ"
+  }
+};
+
+let peer = null;
+let conn = null;
+let myFaction = null;
+let myRegime = "DEMOCRACY";
+let enemyRegime = "COMMUNISM";
+let isSolo = false;
+let isPaused = true;
+let gameDate = new Date(2026, 10, 30, 8, 0);
+let resources = { pp: 100, fac: 10, mp: 500 };
+let selectedProvId = null;
+
+// ノードマップ
+let provinces = [
+  { id: 0, name: "東京 (首都)", x: 0.75, y: 0.44, owner: "BLUE", divs: 5, adj: [1, 2] },
+  { id: 1, name: "横須賀・太平洋艦隊", x: 0.80, y: 0.58, owner: "BLUE", divs: 4, adj: [0, 3] },
+  { id: 2, name: "九州・南西諸島", x: 0.60, y: 0.54, owner: "BLUE", divs: 3, adj: [0, 3, 4] },
+  { id: 3, name: "台北・第一列島線", x: 0.50, y: 0.72, owner: "BLUE", divs: 4, adj: [1, 2, 5] },
+  { id: 4, name: "釜山・朝鮮海峡", x: 0.50, y: 0.40, owner: "NEUTRAL", divs: 2, adj: [2, 5, 6] },
+  { id: 5, name: "上海・東部戦区", x: 0.36, y: 0.62, owner: "RED", divs: 6, adj: [3, 4, 6] },
+  { id: 6, name: "北京 (首都)", x: 0.32, y: 0.30, owner: "RED", divs: 6, adj: [4, 5] }
+];
+
+window.addEventListener('DOMContentLoaded', () => {
+  if (localStorage.getItem(SAVE_KEY)) {
+    document.getElementById('load-host-btn').style.display = 'inline-block';
+  }
+  renderRegimeCards('regime-select-list', false);
+  initPeer();
+  resizeCanvas();
+});
+
+function renderRegimeCards(containerId, isChangeMode) {
+  const container = document.getElementById(containerId);
+  container.innerHTML = "";
+  Object.values(REGIMES).forEach(r => {
+    const card = document.createElement('div');
+    card.className = "regime-card" + (myRegime === r.id ? " selected" : "");
+    card.innerHTML = `
+      <div class="regime-title">${r.icon} ${r.name}</div>
+      <div class="regime-buff">▲ ${r.buffText}</div>
+      <div class="regime-debuff">▼ ${r.debuffText}</div>
+    `;
+    card.onclick = () => {
+      if (isChangeMode) {
+        changeRegime(r.id);
+      } else {
+        myRegime = r.id;
+        renderRegimeCards(containerId, false);
+      }
+    };
+    container.appendChild(card);
+  });
+}
+
+function openRegimeModal() {
+  if (!myFaction) return;
+  renderRegimeCards('regime-change-list', true);
+  document.getElementById('regime-modal').style.display = 'flex';
+}
+
+function closeRegimeModal() {
+  document.getElementById('regime-modal').style.display = 'none';
+}
+
+function changeRegime(newRegimeId) {
+  if (newRegimeId === myRegime) return closeRegimeModal();
+  if (resources.pp < 150) return alert("体制転換には政治力が 150 必要です！");
+  
+  resources.pp -= 150;
+  myRegime = newRegimeId;
+  const r = REGIMES[myRegime];
+  const nationName = myFaction === 'BLUE' ? r.titleBlue : r.titleRed;
+  
+  closeRegimeModal();
+  updateFactionDisplay();
+  
+  if (myFaction === 'BLUE') {
+    broadcastLog(`🏛️ 青陣営が「${r.name}」へ体制転換！国号を【${nationName}】に改称！`);
+    syncState();
+    saveGame(true);
+  } else {
+    addLog(`🏛️ 「${r.name}」へ体制転換しました（国号: ${nationName}）`);
+    sendData({ type: 'REGIME', regime: myRegime, nationName: nationName });
+  }
+  updateUI();
+}
+
+function updateFactionDisplay() {
+  const r = REGIMES[myRegime];
+  const nationName = myFaction === 'BLUE' ? r.titleBlue : r.titleRed;
+  const badge = document.getElementById('faction-badge');
+  badge.innerText = `${myFaction === 'BLUE' ? '🔵' : '🔴'} ${nationName}`;
+  badge.style.color = myFaction === 'BLUE' ? "#5dade2" : "#ec7063";
+  
+  document.getElementById('regime-badge').innerText = `${r.icon} ${r.name}`;
+}
+
+// --- ブラウザ保存 ---
+function saveGame(isAuto = false) {
+  const saveData = {
+    provinces: provinces,
+    date: gameDate.getTime(),
+    resources: resources,
+    myRegime: myRegime,
+    enemyRegime: enemyRegime,
+    savedAt: new Date().toLocaleTimeString()
+  };
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(saveData));
+    if (!isAuto) addLog(`💾 ブラウザにセーブ完了 (${saveData.savedAt})`);
+  } catch (e) {
+    addLog("⚠️ 保存に失敗しました");
+  }
+}
+
+function loadGame() {
+  const raw = localStorage.getItem(SAVE_KEY);
+  if (!raw) return false;
+  try {
+    const data = JSON.parse(raw);
+    provinces = data.provinces;
+    gameDate = new Date(data.date);
+    resources = data.resources;
+    if (data.myRegime) myRegime = data.myRegime;
+    if (data.enemyRegime) enemyRegime = data.enemyRegime;
+    addLog(`📂 保存データ(${data.savedAt})をロードしました`);
+    return true;
+  } catch (e) {
+    alert("セーブデータの読み込みに失敗しました");
+    return false;
+  }
+}
+
+function resetSaveData() {
+  if (confirm("ブラウザ内のセーブデータを削除しますか？")) {
+    localStorage.removeItem(SAVE_KEY);
+    alert("セーブデータを削除しました。");
+    location.reload();
+  }
+}
+
+// --- PeerJS (P2P) ---
+function initPeer() {
+  const shortId = "hoi26-" + Math.floor(1000 + Math.random() * 9000);
+  peer = new Peer(shortId);
+
+  peer.on('open', (id) => {
+    document.getElementById('my-id').innerText = id;
+  });
+
+  peer.on('connection', (connection) => {
+    conn = connection;
+    setupConnection();
+    addLog("ゲストが接続しました！対戦開始。");
+    document.getElementById('p2p-modal').style.display = 'none';
+    isPaused = false;
+    syncState();
+    updateUI();
+  });
+}
+
+function startAsHost(useSave) {
+  if (useSave) loadGame();
+  myFaction = "BLUE";
+  updateFactionDisplay();
+  addLog("ホスト待機中... 相手にIDを伝えてください。");
+  updateUI();
+}
+
+function startSolo() {
+  if (localStorage.getItem(SAVE_KEY) && confirm("保存データから再開しますか？")) {
+    loadGame();
+  }
+  isSolo = true;
+  myFaction = "BLUE";
+  isPaused = false;
+  updateFactionDisplay();
+  document.getElementById('p2p-modal').style.display = 'none';
+  addLog(`ソロ演習開始（体制: ${REGIMES[myRegime].name}）`);
+  updateUI();
+}
+
+function connectToHost() {
+  const targetId = document.getElementById('peer-id-input').value.trim();
+  if (!targetId) return alert("相手のIDを入力してください");
+  myFaction = "RED";
+  updateFactionDisplay();
+
+  conn = peer.connect(targetId);
+  setupConnection();
+  conn.on('open', () => {
+    document.getElementById('p2p-modal').style.display = 'none';
+    const r = REGIMES[myRegime];
+    sendData({ type: 'REGIME', regime: myRegime, nationName: r.titleRed });
+    addLog(`ホストに接続完了！（体制: ${r.name}）`);
+  });
+}
+
+function setupConnection() {
+  conn.on('data', (data) => {
+    if (data.type === 'SYNC') {
+      provinces = data.provinces;
+      gameDate = new Date(data.date);
+      isPaused = data.isPaused;
+      if (data.hostRegime) enemyRegime = data.hostRegime;
+      updateUI();
+    } else if (data.type === 'ACTION') {
+      handleRemoteAction(data);
+    } else if (data.type === 'REGIME') {
+      enemyRegime = data.regime;
+      if (myFaction === 'BLUE') {
+        broadcastLog(`🔴 赤陣営が「${REGIMES[data.regime].name}（${data.nationName}）」を発足！`);
+        syncState();
+      }
+    } else if (data.type === 'LOG') {
+      addLog(data.msg);
+    }
+  });
+}
+
+function sendData(payload) {
+  if (conn && conn.open) conn.send(payload);
+}
+
+function syncState() {
+  if (myFaction === 'BLUE' && !isSolo) {
+    sendData({
+      type: 'SYNC',
+      provinces: provinces,
+      date: gameDate.getTime(),
+      isPaused: isPaused,
+      hostRegime: myRegime
+    });
+  }
+}
+
+// --- ゲームアクション ---
+function deployDivision() {
+  if (selectedProvId === null) return;
+  const prov = provinces[selectedProvId];
+  if (prov.owner !== myFaction) return alert("自国領土のみ配備可能です");
+
+  const cost = REGIMES[myRegime].deployCost;
+  if (resources.pp < cost) return alert(`政治力が不足しています（必要: ${cost}）`);
+  if (resources.mp < 10) return alert("人的資源が不足しています");
+
+  resources.pp -= cost;
+  resources.mp -= 10;
+
+  if (myFaction === 'BLUE') {
+    prov.divs += 1;
+    broadcastLog(`🔵 ${prov.name} に新編師団を配備`);
+    syncState();
+    saveGame(true);
+  } else {
+    sendData({ type: 'ACTION', action: 'DEPLOY', provId: prov.id });
+  }
+  updateUI();
+}
+
+function attackTarget(targetId) {
+  if (selectedProvId === null) return;
+  const prov = provinces[selectedProvId];
+  const target = provinces[targetId];
+  if (!prov || !target || prov.owner !== myFaction || prov.divs <= 1) {
+    return alert("攻撃には2師団以上が必要です");
+  }
+
+  if (myFaction === 'BLUE') {
+    resolveCombat(prov, target);
+    syncState();
+    saveGame(true);
+  } else {
+    sendData({ type: 'ACTION', action: 'ATTACK', fromId: prov.id, toId: target.id });
+  }
+  updateUI();
+}
+
+function handleRemoteAction(data) {
+  if (myFaction !== 'BLUE') return;
+  if (data.action === 'DEPLOY') {
+    const p = provinces[data.provId];
+    p.divs += 1;
+    broadcastLog(`🔴 ${p.name} に新編師団を配備`);
+  } else if (data.action === 'ATTACK') {
+    resolveCombat(provinces[data.fromId], provinces[data.toId]);
+  }
+  syncState();
+  saveGame(true);
+  updateUI();
+}
+
+function resolveCombat(attacker, defender) {
+  const atkRegime = attacker.owner === myFaction ? REGIMES[myRegime] : REGIMES[enemyRegime];
+  const defRegime = defender.owner === myFaction ? REGIMES[myRegime] : (defender.owner === 'NEUTRAL' ? { defMult: 1.0 } : REGIMES[enemyRegime]);
+
+  const atkPower = attacker.divs * atkRegime.atkMult * (0.85 + Math.random() * 0.4);
+  const defPower = defender.divs * defRegime.defMult * (0.90 + Math.random() * 0.4);
+
+  if (atkPower > defPower) {
+    const survivingDivs = Math.max(1, attacker.divs - Math.ceil(defender.divs * 0.5));
+    defender.owner = attacker.owner;
+    defender.divs = survivingDivs;
+    attacker.divs = 1;
+    broadcastLog(`⚔️ ${attacker.name} から進軍し、${defender.name} を占領！`);
+  } else {
+    attacker.divs = Math.max(1, attacker.divs - 2);
+    defender.divs = Math.max(1, defender.divs - 1);
+    broadcastLog(`🛡️ ${defender.name} の防衛線が ${attacker.name} からの攻撃を撃退！`);
+  }
+}
+
+function togglePause() {
+  if (myFaction !== 'BLUE') return alert("ゲーム速度の変更はホストのみ可能です");
+  isPaused = !isPaused;
+  syncState();
+  updateUI();
+}
+
+function broadcastLog(msg) {
+  addLog(msg);
+  sendData({ type: 'LOG', msg: msg });
+}
+
+function addLog(msg) {
+  const box = document.getElementById('log-box');
+  const h = String(gameDate.getHours()).padStart(2, '0');
+  box.innerHTML += `<div>[${h}:00] ${msg}</div>`;
+  box.scrollTop = box.scrollHeight;
+}
+
+// --- 時間経過 ---
+setInterval(() => {
+  if (isPaused || !myFaction) return;
+
+  gameDate.setHours(gameDate.getHours() + 1);
+
+  if (gameDate.getHours() === 0) {
+    const r = REGIMES[myRegime];
+    const myProvs = provinces.filter(p => p.owner === myFaction).length;
+    resources.pp += Math.round((5 + myProvs) * r.ppGainMult);
+    resources.mp += Math.round((myProvs * 3) * r.mpGainMult);
+    saveGame(true);
+  }
+
+  if (myFaction === 'BLUE') syncState();
+  updateUI();
+}, 1000);
+
+// --- Canvas描画 ---
+const canvas = document.getElementById('map-canvas');
+const ctx = canvas.getContext('2d');
+
+function resizeCanvas() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight - 54;
+  drawMap();
+}
+window.addEventListener('resize', resizeCanvas);
+
+function drawMap() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  ctx.strokeStyle = "#4a5568";
+  ctx.lineWidth = 3;
+  provinces.forEach(p => {
+    p.adj.forEach(adjId => {
+      const target = provinces[adjId];
+      if (!target) return;
+      ctx.beginPath();
+      ctx.moveTo(p.x * canvas.width, p.y * canvas.height);
+      ctx.lineTo(target.x * canvas.width, target.y * canvas.height);
+      ctx.stroke();
+    });
+  });
+
+  provinces.forEach(p => {
+    const px = p.x * canvas.width;
+    const py = p.y * canvas.height;
+
+    if (p.id === selectedProvId) {
+      ctx.beginPath();
+      ctx.arc(px, py, 28, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(240, 198, 116, 0.4)";
+      ctx.fill();
+    }
+
+    ctx.beginPath();
+    ctx.arc(px, py, 18, 0, Math.PI * 2);
+    ctx.fillStyle = p.owner === 'BLUE' ? '#2980b9' : (p.owner === 'RED' ? '#c0392b' : '#7f8c8d');
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#fff";
+    ctx.stroke();
+
+    ctx.fillStyle = "#111";
+    ctx.fillRect(px - 18, py - 36, 36, 16);
+    ctx.strokeStyle = "#f0c674";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(px - 18, py - 36, 36, 16);
+
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 11px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(`🪖${p.divs}`, px, py - 24);
+
+    ctx.fillStyle = "#e2e6ea";
+    ctx.font = "bold 12px sans-serif";
+    ctx.fillText(p.name, px, py + 32);
+  });
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const clickX = e.clientX - rect.left;
+  const clickY = e.clientY - rect.top;
+
+  let clicked = null;
+  provinces.forEach(p => {
+    const px = p.x * canvas.width;
+    const py = p.y * canvas.height;
+    if (Math.hypot(clickX - px, clickY - py) < 35) clicked = p;
+  });
+
+  if (clicked) {
+    selectedProvId = clicked.id;
+    document.getElementById('action-panel').style.display = 'flex';
+  } else {
+    selectedProvId = null;
+    document.getElementById('action-panel').style.display = 'none';
+  }
+  updateUI();
+});
+
+function updateUI() {
+  document.getElementById('pp-val').innerText = resources.pp;
+  document.getElementById('mp-val').innerText = resources.mp + "K";
+
+  const y = gameDate.getFullYear();
+  const m = String(gameDate.getMonth() + 1).padStart(2, '0');
+  const d = String(gameDate.getDate()).padStart(2, '0');
+  const h = String(gameDate.getHours()).padStart(2, '0');
+  document.getElementById('date-display').innerText = `${y}.${m}.${d} ${h}:00`;
+  document.getElementById('speed-btn').innerText = isPaused ? "▶️ 再開" : "⏸ 停止";
+
+  if (selectedProvId !== null) {
+    const p = provinces[selectedProvId];
+    document.getElementById('prov-name').innerText = p.name;
+    document.getElementById('prov-detail').innerText = `支配: ${p.owner} | 駐留師団: ${p.divs}`;
+    
+    const btnContainer = document.getElementById('action-buttons');
+    btnContainer.innerHTML = "";
+    
+    if (p.owner === myFaction) {
+      const cost = REGIMES[myRegime].deployCost;
+      const deployBtn = document.createElement('button');
+      deployBtn.innerText = `🪖 師団配備 (${cost} PP)`;
+      deployBtn.onclick = deployDivision;
+      btnContainer.appendChild(deployBtn);
+
+      p.adj.forEach(adjId => {
+        const target = provinces[adjId];
+        if (target && target.owner !== myFaction) {
+          const atkBtn = document.createElement('button');
+          atkBtn.style.background = "var(--accent-red)";
+          atkBtn.innerText = `⚔️ ${target.name}へ進軍`;
+          atkBtn.onclick = () => attackTarget(target.id);
+          btnContainer.appendChild(atkBtn);
+        }
+      });
+    }
+  }
+  drawMap();
+}
+</script>
+</body>
+</html>
