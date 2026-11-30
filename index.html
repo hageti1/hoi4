@@ -1,700 +1,130 @@
-<!DOCTYPE html>
-<html lang="ja">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>HOI4風 2026 P2P Grand Strategy - 政治体制実装版</title>
-<script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
-<style>
-  :root {
-    --bg-dark: #14171a;
-    --panel-bg: rgba(24, 28, 32, 0.95);
-    --border-gold: #8c734b;
-    --text-main: #e2e6ea;
-    --accent-blue: #3a7ca5;
-    --accent-red: #a53a3a;
-    --accent-green: #2e7d32;
-    --accent-purple: #7d3c98;
-  }
-  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
-  body, html {
-    margin: 0; padding: 0; width: 100%; height: 100%;
-    background-color: var(--bg-dark); color: var(--text-main);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    overflow: hidden; touch-action: none;
-  }
-
-  #topbar {
-    position: fixed; top: 0; left: 0; right: 0; height: 54px;
-    background: var(--panel-bg); border-bottom: 2px solid var(--border-gold);
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 0 12px; z-index: 100; font-size: 13px; font-weight: bold;
-  }
-  .stat-group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-  .stat { background: #0d0f12; padding: 4px 8px; border: 1px solid #444; border-radius: 4px; }
-  #date-display { color: #f0c674; font-size: 14px; }
-
-  #map-canvas {
-    position: absolute; top: 54px; left: 0; width: 100%; height: calc(100% - 54px);
-    background: #1b2631;
-  }
-
-  .modal-overlay {
-    position: fixed; inset: 0; background: rgba(0,0,0,0.88);
-    display: flex; align-items: center; justify-content: center; z-index: 200;
-  }
-  .modal-box {
-    background: var(--panel-bg); border: 2px solid var(--border-gold);
-    padding: 20px; border-radius: 8px; width: 92%; max-width: 480px; text-align: center;
-    max-height: 90vh; overflow-y: auto;
-  }
-  .modal-box h2 { margin-top: 0; color: #f0c674; font-size: 19px; }
-  input[type="text"] {
-    width: 100%; padding: 12px; margin: 8px 0; font-size: 16px;
-    background: #0d0f12; border: 1px solid var(--border-gold); color: #fff; border-radius: 4px;
-  }
-  button {
-    background: #2c353d; color: #fff; border: 1px solid var(--border-gold);
-    padding: 10px 14px; font-size: 13px; border-radius: 4px; cursor: pointer;
-    margin: 4px; font-weight: bold; touch-action: manipulation;
-  }
-  button:active { background: var(--border-gold); color: #000; }
-  button.primary { background: #3b5998; }
-  button.save-btn { background: var(--accent-green); border-color: #66bb6a; }
-  button.regime-btn { background: #5b2c6f; border-color: #af7ac5; }
-
-  .regime-card {
-    background: #0d0f12; border: 1px solid #555; border-radius: 6px;
-    padding: 12px; margin: 8px 0; text-align: left; cursor: pointer;
-  }
-  .regime-card.selected {
-    border: 2px solid #f0c674; background: #1f2429;
-  }
-  .regime-title { font-size: 15px; font-weight: bold; color: #f0c674; margin-bottom: 4px; }
-  .regime-buff { font-size: 12px; color: #7dcea0; }
-  .regime-debuff { font-size: 12px; color: #f1948a; }
-
-  #action-panel {
-    position: fixed; bottom: 15px; left: 15px; right: 15px;
-    background: var(--panel-bg); border: 2px solid var(--border-gold);
-    padding: 14px; border-radius: 8px; display: none;
-    justify-content: space-between; align-items: center; z-index: 100;
-    flex-wrap: wrap; gap: 8px;
-  }
-  .prov-info h3 { margin: 0 0 4px 0; color: #f0c674; font-size: 16px; }
-  .prov-info p { margin: 0; font-size: 13px; color: #bbb; }
-  .actions { display: flex; gap: 6px; flex-wrap: wrap; }
-
-  #log-box {
-    position: fixed; top: 64px; right: 10px; width: 250px; max-height: 150px;
-    background: rgba(0,0,0,0.65); border: 1px solid #444; padding: 8px;
-    font-size: 11px; overflow-y: auto; pointer-events: none; border-radius: 4px;
-  }
-</style>
-</head>
-<body>
-
-<!-- 初期接続モーダル -->
-<div id="p2p-modal" class="modal-overlay">
-  <div class="modal-box">
-    <h2>2026年 現代戦P2P (WebRTC)</h2>
-    <p style="font-size:12px; color:#ccc;">政治体制選択・P2P対戦・ブラウザ保存対応</p>
-    
-    <div style="background:#0d0f12; padding:10px; border-radius:4px; margin-bottom:12px;">
-      <div style="font-size:11px; color:#aaa;">あなたのID (ホスト用):</div>
-      <div id="my-id" style="font-size:18px; font-weight:bold; color:#f0c674; margin-top:4px;">生成中...</div>
-    </div>
-
-    <div style="text-align:left; margin-bottom:10px;">
-      <div style="font-size:12px; color:#f0c674; font-weight:bold; margin-bottom:4px;">1. 初期政治体制を選択:</div>
-      <div id="regime-select-list"></div>
-    </div>
-
-    <button class="primary" onclick="startAsHost(false)">新規ホスト開始 (青陣営)</button>
-    <button class="save-btn" id="load-host-btn" onclick="startAsHost(true)" style="display:none;">💾 保存データから再開</button>
-    <button onclick="startSolo()" style="background:#555;">ソロ演習モード</button>
-
-    <hr style="border-color:#444; margin:14px 0;">
-    <input type="text" id="peer-id-input" placeholder="相手のIDを入力 (例: hoi26-1234)">
-    <button onclick="connectToHost()">ゲストとして参加 (赤陣営)</button>
-  </div>
-</div>
-
-<!-- 体制変更（クーデター/政治改革）モーダル -->
-<div id="regime-modal" class="modal-overlay" style="display:none;">
-  <div class="modal-box">
-    <h2>🏛️ 政治体制の転換（政治力 150消費）</h2>
-    <p style="font-size:12px; color:#ccc;">現在の体制を転換し、国家バフを切り替えます。</p>
-    <div id="regime-change-list"></div>
-    <button onclick="closeRegimeModal()" style="background:#555; margin-top:10px;">閉じる</button>
-  </div>
-</div>
-
-<!-- トップバー -->
-<div id="topbar">
-  <div class="stat-group">
-    <div class="stat" id="faction-badge">陣営: 未定</div>
-    <button class="regime-btn" id="regime-badge" onclick="openRegimeModal()" style="padding:4px 8px; font-size:12px;">👑 体制: 民主主義</button>
-    <div class="stat">🏛️ 政治力: <span id="pp-val">100</span></div>
-    <div class="stat">🪖 人的: <span id="mp-val">500K</span></div>
-  </div>
-  <div class="stat-group">
-    <div id="date-display">2026.11.30 08:00</div>
-    <button id="speed-btn" onclick="togglePause()" style="padding:4px 8px; font-size:12px;">⏸ 停止</button>
-    <button class="save-btn" onclick="saveGame(false)" style="padding:4px 8px; font-size:12px;">💾 保存</button>
-    <button onclick="resetSaveData()" style="padding:4px 8px; font-size:12px; background:#600;">🗑️</button>
-  </div>
-</div>
-
-<div id="log-box"></div>
-<canvas id="map-canvas"></canvas>
-
-<!-- 下部アクションパネル -->
-<div id="action-panel">
-  <div class="prov-info">
-    <h3 id="prov-name">プロヴィンス名</h3>
-    <p id="prov-detail">支配国: - | 師団数: 0</p>
-  </div>
-  <div class="actions" id="action-buttons"></div>
-</div>
-
+<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><title>2026 世界戦略</title><style>
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+:root{--bg:#161a12;--pn:#222a1c;--tx:#ece8d4;--ac:#d9a441;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root{--bg:#161a12}}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{height:100%;background:var(--bg);color:var(--tx);font:14px -apple-system,"Hiragino Sans",sans-serif;touch-action:manipulation;overflow:hidden}
+#app{display:flex;flex-direction:column;height:100%}
+#top,#bot{display:flex;gap:8px;align-items:center;padding:6px 10px;background:var(--pn);flex-wrap:wrap}
+#bot{min-height:92px;align-items:flex-start;justify-content:space-between}
+button{background:#3a4630;color:var(--tx);border:1px solid #55663f;border-radius:8px;padding:9px 13px;font-size:14px;margin:2px}
+button.on{background:var(--ac);color:#111}
+svg{flex:1;min-height:0;width:100%;background:#0f2433;touch-action:none}
+polygon{stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.t{font:bold 13px sans-serif;fill:#fff;paint-order:stroke;stroke:#000;stroke-width:2.5px;text-anchor:middle;pointer-events:none}
+.n{font:8px sans-serif;fill:#fff;paint-order:stroke;stroke:#000;stroke-width:2px;text-anchor:middle;pointer-events:none}
+#pn{overflow:auto;max-height:36vh}.dv{display:inline-block;padding:3px 6px;margin:2px;border:1px solid #55663f;border-radius:6px;font-size:12px}.dv.on{background:var(--ac);color:#111}
+#lg{font-size:12px;opacity:.85;max-width:38%}
+#ov{position:fixed;inset:0;background:rgba(10,12,8,.97);display:flex;align-items:center;justify-content:center;z-index:9;overflow:auto}
+#ov>div{max-width:520px;width:92%;padding:16px}
+h1{font-size:22px;color:var(--ac);margin-bottom:6px}
+textarea,select{width:100%;background:#10140c;color:var(--tx);border:1px solid #55663f;border-radius:6px;font-size:12px;padding:6px;margin:4px 0}
+textarea{height:64px}
+.h{display:none!important}
+p{margin:6px 0;font-size:13px}
+</style></head><body><div id="app"><div id="top"></div><svg id="map" viewBox="0 0 1000 500"></svg><div id="bot"><div id="pn"></div><div id="lg"></div></div></div>
+<div id="ov"><div>
+<h1>2026 世界戦略</h1>
+<div id="m"><p>HoI4風・2026年現在。国を選んで開始。P2Pは2人まで(ホスト1+ゲスト1)、他はAI。</p>
+<select id="cs"></select>
+<button id="solo">ソロで開始</button><button id="host">ホストになる(P2P)</button><button id="join">参加する(P2P)</button></div>
+<div id="hs" class="h"><p><b>ホスト</b>: ①招待コードを作成して相手に送る ②相手の応答コードを貼り付けて接続</p>
+<button id="mk">① 招待コード作成</button><textarea id="o1" readonly onfocus="this.select()"></textarea>
+<p>相手の応答コード</p><textarea id="i1"></textarea><button id="cn">② 接続</button><button onclick="ov.classList.add('h')">ゲーム画面へ</button></div>
+<div id="js" class="h"><p><b>ゲスト</b>: ホストの招待コードを貼り付け→応答コード作成→ホストに返す。接続すると自動で開始します。</p>
+<textarea id="i2"></textarea><button id="an">応答コード作成</button><textarea id="o2" readonly onfocus="this.select()"></textarea><p id="js2"></p></div>
+</div></div>
+<div id="rsd" class="h" style="position:fixed;inset:0;background:rgba(10,12,8,.96);z-index:8;overflow:auto;padding:16px"></div>
 <script>
-const SAVE_KEY = "hoi4_2026_p2p_save_v2";
-
-// --- 政治体制データ（HoI4イデオロギー準拠） ---
-const REGIMES = {
-  DEMOCRACY: {
-    id: "DEMOCRACY",
-    icon: "🕊️",
-    name: "立憲民主主義",
-    titleBlue: "日本国 / 環太平洋連合",
-    titleRed: "自由中華連邦",
-    ppGainMult: 1.4,
-    mpGainMult: 1.0,
-    atkMult: 1.0,
-    defMult: 1.15,
-    deployCost: 30,
-    buffText: "政治力獲得 +40% / 防衛戦闘力 +15%",
-    debuffText: "師団配備コスト標準 (30 PP)"
-  },
-  MONARCHY: {
-    id: "MONARCHY",
-    icon: "👑",
-    name: "帝政・王政復古（非同盟）",
-    titleBlue: "大日本帝国（立憲帝政）",
-    titleRed: "中華帝国（洪憲帝政）",
-    ppGainMult: 1.25,
-    mpGainMult: 1.25,
-    atkMult: 1.15,
-    defMult: 1.15,
-    deployCost: 25,
-    buffText: "攻防戦闘力 +15% / 政治力・人的 +25%",
-    debuffText: "バランス型（特化バフなし）"
-  },
-  FASCISM: {
-    id: "FASCISM",
-    icon: "⚡",
-    name: "国家総動員体制（ファシズム）",
-    titleBlue: "皇道維新政府",
-    titleRed: "大中華国家社会主義国",
-    ppGainMult: 1.0,
-    mpGainMult: 1.6,
-    atkMult: 1.30,
-    defMult: 0.95,
-    deployCost: 20,
-    buffText: "攻撃力 +30% / 人的 +60% / 徴兵コスト減 (20 PP)",
-    debuffText: "防衛戦闘力 -5%"
-  },
-  COMMUNISM: {
-    id: "COMMUNISM",
-    icon: "🚩",
-    name: "人民共和制（共産主義）",
-    titleBlue: "日本人民共和国",
-    titleRed: "中華人民共和国（戦時体制）",
-    ppGainMult: 1.1,
-    mpGainMult: 1.8,
-    atkMult: 1.10,
-    defMult: 1.25,
-    deployCost: 18,
-    buffText: "人的資源 +80% / 防衛力 +25% / 最安徴兵 (18 PP)",
-    debuffText: "政治力獲得 +10%のみ"
-  }
-};
-
-let peer = null;
-let conn = null;
-let myFaction = null;
-let myRegime = "DEMOCRACY";
-let enemyRegime = "COMMUNISM";
-let isSolo = false;
-let isPaused = true;
-let gameDate = new Date(2026, 10, 30, 8, 0);
-let resources = { pp: 100, fac: 10, mp: 500 };
-let selectedProvId = null;
-
-// ノードマップ
-let provinces = [
-  { id: 0, name: "東京 (首都)", x: 0.75, y: 0.44, owner: "BLUE", divs: 5, adj: [1, 2] },
-  { id: 1, name: "横須賀・太平洋艦隊", x: 0.80, y: 0.58, owner: "BLUE", divs: 4, adj: [0, 3] },
-  { id: 2, name: "九州・南西諸島", x: 0.60, y: 0.54, owner: "BLUE", divs: 3, adj: [0, 3, 4] },
-  { id: 3, name: "台北・第一列島線", x: 0.50, y: 0.72, owner: "BLUE", divs: 4, adj: [1, 2, 5] },
-  { id: 4, name: "釜山・朝鮮海峡", x: 0.50, y: 0.40, owner: "NEUTRAL", divs: 2, adj: [2, 5, 6] },
-  { id: 5, name: "上海・東部戦区", x: 0.36, y: 0.62, owner: "RED", divs: 6, adj: [3, 4, 6] },
-  { id: 6, name: "北京 (首都)", x: 0.32, y: 0.30, owner: "RED", divs: 6, adj: [4, 5] }
-];
-
-window.addEventListener('DOMContentLoaded', () => {
-  if (localStorage.getItem(SAVE_KEY)) {
-    document.getElementById('load-host-btn').style.display = 'inline-block';
-  }
-  renderRegimeCards('regime-select-list', false);
-  initPeer();
-  resizeCanvas();
-});
-
-function renderRegimeCards(containerId, isChangeMode) {
-  const container = document.getElementById(containerId);
-  container.innerHTML = "";
-  Object.values(REGIMES).forEach(r => {
-    const card = document.createElement('div');
-    card.className = "regime-card" + (myRegime === r.id ? " selected" : "");
-    card.innerHTML = `
-      <div class="regime-title">${r.icon} ${r.name}</div>
-      <div class="regime-buff">▲ ${r.buffText}</div>
-      <div class="regime-debuff">▼ ${r.debuffText}</div>
-    `;
-    card.onclick = () => {
-      if (isChangeMode) {
-        changeRegime(r.id);
-      } else {
-        myRegime = r.id;
-        renderRegimeCards(containerId, false);
-      }
-    };
-    container.appendChild(card);
-  });
-}
-
-function openRegimeModal() {
-  if (!myFaction) return;
-  renderRegimeCards('regime-change-list', true);
-  document.getElementById('regime-modal').style.display = 'flex';
-}
-
-function closeRegimeModal() {
-  document.getElementById('regime-modal').style.display = 'none';
-}
-
-function changeRegime(newRegimeId) {
-  if (newRegimeId === myRegime) return closeRegimeModal();
-  if (resources.pp < 150) return alert("体制転換には政治力が 150 必要です！");
-  
-  resources.pp -= 150;
-  myRegime = newRegimeId;
-  const r = REGIMES[myRegime];
-  const nationName = myFaction === 'BLUE' ? r.titleBlue : r.titleRed;
-  
-  closeRegimeModal();
-  updateFactionDisplay();
-  
-  if (myFaction === 'BLUE') {
-    broadcastLog(`🏛️ 青陣営が「${r.name}」へ体制転換！国号を【${nationName}】に改称！`);
-    syncState();
-    saveGame(true);
-  } else {
-    addLog(`🏛️ 「${r.name}」へ体制転換しました（国号: ${nationName}）`);
-    sendData({ type: 'REGIME', regime: myRegime, nationName: nationName });
-  }
-  updateUI();
-}
-
-function updateFactionDisplay() {
-  const r = REGIMES[myRegime];
-  const nationName = myFaction === 'BLUE' ? r.titleBlue : r.titleRed;
-  const badge = document.getElementById('faction-badge');
-  badge.innerText = `${myFaction === 'BLUE' ? '🔵' : '🔴'} ${nationName}`;
-  badge.style.color = myFaction === 'BLUE' ? "#5dade2" : "#ec7063";
-  
-  document.getElementById('regime-badge').innerText = `${r.icon} ${r.name}`;
-}
-
-// --- ブラウザ保存 ---
-function saveGame(isAuto = false) {
-  const saveData = {
-    provinces: provinces,
-    date: gameDate.getTime(),
-    resources: resources,
-    myRegime: myRegime,
-    enemyRegime: enemyRegime,
-    savedAt: new Date().toLocaleTimeString()
-  };
-  try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(saveData));
-    if (!isAuto) addLog(`💾 ブラウザにセーブ完了 (${saveData.savedAt})`);
-  } catch (e) {
-    addLog("⚠️ 保存に失敗しました");
-  }
-}
-
-function loadGame() {
-  const raw = localStorage.getItem(SAVE_KEY);
-  if (!raw) return false;
-  try {
-    const data = JSON.parse(raw);
-    provinces = data.provinces;
-    gameDate = new Date(data.date);
-    resources = data.resources;
-    if (data.myRegime) myRegime = data.myRegime;
-    if (data.enemyRegime) enemyRegime = data.enemyRegime;
-    addLog(`📂 保存データ(${data.savedAt})をロードしました`);
-    return true;
-  } catch (e) {
-    alert("セーブデータの読み込みに失敗しました");
-    return false;
-  }
-}
-
-function resetSaveData() {
-  if (confirm("ブラウザ内のセーブデータを削除しますか？")) {
-    localStorage.removeItem(SAVE_KEY);
-    alert("セーブデータを削除しました。");
-    location.reload();
-  }
-}
-
-// --- PeerJS (P2P) ---
-function initPeer() {
-  const shortId = "hoi26-" + Math.floor(1000 + Math.random() * 9000);
-  peer = new Peer(shortId);
-
-  peer.on('open', (id) => {
-    document.getElementById('my-id').innerText = id;
-  });
-
-  peer.on('connection', (connection) => {
-    conn = connection;
-    setupConnection();
-    addLog("ゲストが接続しました！対戦開始。");
-    document.getElementById('p2p-modal').style.display = 'none';
-    isPaused = false;
-    syncState();
-    updateUI();
-  });
-}
-
-function startAsHost(useSave) {
-  if (useSave) loadGame();
-  myFaction = "BLUE";
-  updateFactionDisplay();
-  addLog("ホスト待機中... 相手にIDを伝えてください。");
-  updateUI();
-}
-
-function startSolo() {
-  if (localStorage.getItem(SAVE_KEY) && confirm("保存データから再開しますか？")) {
-    loadGame();
-  }
-  isSolo = true;
-  myFaction = "BLUE";
-  isPaused = false;
-  updateFactionDisplay();
-  document.getElementById('p2p-modal').style.display = 'none';
-  addLog(`ソロ演習開始（体制: ${REGIMES[myRegime].name}）`);
-  updateUI();
-}
-
-function connectToHost() {
-  const targetId = document.getElementById('peer-id-input').value.trim();
-  if (!targetId) return alert("相手のIDを入力してください");
-  myFaction = "RED";
-  updateFactionDisplay();
-
-  conn = peer.connect(targetId);
-  setupConnection();
-  conn.on('open', () => {
-    document.getElementById('p2p-modal').style.display = 'none';
-    const r = REGIMES[myRegime];
-    sendData({ type: 'REGIME', regime: myRegime, nationName: r.titleRed });
-    addLog(`ホストに接続完了！（体制: ${r.name}）`);
-  });
-}
-
-function setupConnection() {
-  conn.on('data', (data) => {
-    if (data.type === 'SYNC') {
-      provinces = data.provinces;
-      gameDate = new Date(data.date);
-      isPaused = data.isPaused;
-      if (data.hostRegime) enemyRegime = data.hostRegime;
-      updateUI();
-    } else if (data.type === 'ACTION') {
-      handleRemoteAction(data);
-    } else if (data.type === 'REGIME') {
-      enemyRegime = data.regime;
-      if (myFaction === 'BLUE') {
-        broadcastLog(`🔴 赤陣営が「${REGIMES[data.regime].name}（${data.nationName}）」を発足！`);
-        syncState();
-      }
-    } else if (data.type === 'LOG') {
-      addLog(data.msg);
-    }
-  });
-}
-
-function sendData(payload) {
-  if (conn && conn.open) conn.send(payload);
-}
-
-function syncState() {
-  if (myFaction === 'BLUE' && !isSolo) {
-    sendData({
-      type: 'SYNC',
-      provinces: provinces,
-      date: gameDate.getTime(),
-      isPaused: isPaused,
-      hostRegime: myRegime
-    });
-  }
-}
-
-// --- ゲームアクション ---
-function deployDivision() {
-  if (selectedProvId === null) return;
-  const prov = provinces[selectedProvId];
-  if (prov.owner !== myFaction) return alert("自国領土のみ配備可能です");
-
-  const cost = REGIMES[myRegime].deployCost;
-  if (resources.pp < cost) return alert(`政治力が不足しています（必要: ${cost}）`);
-  if (resources.mp < 10) return alert("人的資源が不足しています");
-
-  resources.pp -= cost;
-  resources.mp -= 10;
-
-  if (myFaction === 'BLUE') {
-    prov.divs += 1;
-    broadcastLog(`🔵 ${prov.name} に新編師団を配備`);
-    syncState();
-    saveGame(true);
-  } else {
-    sendData({ type: 'ACTION', action: 'DEPLOY', provId: prov.id });
-  }
-  updateUI();
-}
-
-function attackTarget(targetId) {
-  if (selectedProvId === null) return;
-  const prov = provinces[selectedProvId];
-  const target = provinces[targetId];
-  if (!prov || !target || prov.owner !== myFaction || prov.divs <= 1) {
-    return alert("攻撃には2師団以上が必要です");
-  }
-
-  if (myFaction === 'BLUE') {
-    resolveCombat(prov, target);
-    syncState();
-    saveGame(true);
-  } else {
-    sendData({ type: 'ACTION', action: 'ATTACK', fromId: prov.id, toId: target.id });
-  }
-  updateUI();
-}
-
-function handleRemoteAction(data) {
-  if (myFaction !== 'BLUE') return;
-  if (data.action === 'DEPLOY') {
-    const p = provinces[data.provId];
-    p.divs += 1;
-    broadcastLog(`🔴 ${p.name} に新編師団を配備`);
-  } else if (data.action === 'ATTACK') {
-    resolveCombat(provinces[data.fromId], provinces[data.toId]);
-  }
-  syncState();
-  saveGame(true);
-  updateUI();
-}
-
-function resolveCombat(attacker, defender) {
-  const atkRegime = attacker.owner === myFaction ? REGIMES[myRegime] : REGIMES[enemyRegime];
-  const defRegime = defender.owner === myFaction ? REGIMES[myRegime] : (defender.owner === 'NEUTRAL' ? { defMult: 1.0 } : REGIMES[enemyRegime]);
-
-  const atkPower = attacker.divs * atkRegime.atkMult * (0.85 + Math.random() * 0.4);
-  const defPower = defender.divs * defRegime.defMult * (0.90 + Math.random() * 0.4);
-
-  if (atkPower > defPower) {
-    const survivingDivs = Math.max(1, attacker.divs - Math.ceil(defender.divs * 0.5));
-    defender.owner = attacker.owner;
-    defender.divs = survivingDivs;
-    attacker.divs = 1;
-    broadcastLog(`⚔️ ${attacker.name} から進軍し、${defender.name} を占領！`);
-  } else {
-    attacker.divs = Math.max(1, attacker.divs - 2);
-    defender.divs = Math.max(1, defender.divs - 1);
-    broadcastLog(`🛡️ ${defender.name} の防衛線が ${attacker.name} からの攻撃を撃退！`);
-  }
-}
-
-function togglePause() {
-  if (myFaction !== 'BLUE') return alert("ゲーム速度の変更はホストのみ可能です");
-  isPaused = !isPaused;
-  syncState();
-  updateUI();
-}
-
-function broadcastLog(msg) {
-  addLog(msg);
-  sendData({ type: 'LOG', msg: msg });
-}
-
-function addLog(msg) {
-  const box = document.getElementById('log-box');
-  const h = String(gameDate.getHours()).padStart(2, '0');
-  box.innerHTML += `<div>[${h}:00] ${msg}</div>`;
-  box.scrollTop = box.scrollHeight;
-}
-
-// --- 時間経過 ---
-setInterval(() => {
-  if (isPaused || !myFaction) return;
-
-  gameDate.setHours(gameDate.getHours() + 1);
-
-  if (gameDate.getHours() === 0) {
-    const r = REGIMES[myRegime];
-    const myProvs = provinces.filter(p => p.owner === myFaction).length;
-    resources.pp += Math.round((5 + myProvs) * r.ppGainMult);
-    resources.mp += Math.round((myProvs * 3) * r.mpGainMult);
-    saveGame(true);
-  }
-
-  if (myFaction === 'BLUE') syncState();
-  updateUI();
-}, 1000);
-
-// --- Canvas描画 ---
-const canvas = document.getElementById('map-canvas');
-const ctx = canvas.getContext('2d');
-
-function resizeCanvas() {
-  canvas.width = window.innerWidth;
-  canvas.height = window.innerHeight - 54;
-  drawMap();
-}
-window.addEventListener('resize', resizeCanvas);
-
-function drawMap() {
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-  ctx.strokeStyle = "#4a5568";
-  ctx.lineWidth = 3;
-  provinces.forEach(p => {
-    p.adj.forEach(adjId => {
-      const target = provinces[adjId];
-      if (!target) return;
-      ctx.beginPath();
-      ctx.moveTo(p.x * canvas.width, p.y * canvas.height);
-      ctx.lineTo(target.x * canvas.width, target.y * canvas.height);
-      ctx.stroke();
-    });
-  });
-
-  provinces.forEach(p => {
-    const px = p.x * canvas.width;
-    const py = p.y * canvas.height;
-
-    if (p.id === selectedProvId) {
-      ctx.beginPath();
-      ctx.arc(px, py, 28, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(240, 198, 116, 0.4)";
-      ctx.fill();
-    }
-
-    ctx.beginPath();
-    ctx.arc(px, py, 18, 0, Math.PI * 2);
-    ctx.fillStyle = p.owner === 'BLUE' ? '#2980b9' : (p.owner === 'RED' ? '#c0392b' : '#7f8c8d');
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = "#fff";
-    ctx.stroke();
-
-    ctx.fillStyle = "#111";
-    ctx.fillRect(px - 18, py - 36, 36, 16);
-    ctx.strokeStyle = "#f0c674";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(px - 18, py - 36, 36, 16);
-
-    ctx.fillStyle = "#fff";
-    ctx.font = "bold 11px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(`🪖${p.divs}`, px, py - 24);
-
-    ctx.fillStyle = "#e2e6ea";
-    ctx.font = "bold 12px sans-serif";
-    ctx.fillText(p.name, px, py + 32);
-  });
-}
-
-canvas.addEventListener('pointerdown', (e) => {
-  const rect = canvas.getBoundingClientRect();
-  const clickX = e.clientX - rect.left;
-  const clickY = e.clientY - rect.top;
-
-  let clicked = null;
-  provinces.forEach(p => {
-    const px = p.x * canvas.width;
-    const py = p.y * canvas.height;
-    if (Math.hypot(clickX - px, clickY - py) < 35) clicked = p;
-  });
-
-  if (clicked) {
-    selectedProvId = clicked.id;
-    document.getElementById('action-panel').style.display = 'flex';
-  } else {
-    selectedProvId = null;
-    document.getElementById('action-panel').style.display = 'none';
-  }
-  updateUI();
-});
-
-function updateUI() {
-  document.getElementById('pp-val').innerText = resources.pp;
-  document.getElementById('mp-val').innerText = resources.mp + "K";
-
-  const y = gameDate.getFullYear();
-  const m = String(gameDate.getMonth() + 1).padStart(2, '0');
-  const d = String(gameDate.getDate()).padStart(2, '0');
-  const h = String(gameDate.getHours()).padStart(2, '0');
-  document.getElementById('date-display').innerText = `${y}.${m}.${d} ${h}:00`;
-  document.getElementById('speed-btn').innerText = isPaused ? "▶️ 再開" : "⏸ 停止";
-
-  if (selectedProvId !== null) {
-    const p = provinces[selectedProvId];
-    document.getElementById('prov-name').innerText = p.name;
-    document.getElementById('prov-detail').innerText = `支配: ${p.owner} | 駐留師団: ${p.divs}`;
-    
-    const btnContainer = document.getElementById('action-buttons');
-    btnContainer.innerHTML = "";
-    
-    if (p.owner === myFaction) {
-      const cost = REGIMES[myRegime].deployCost;
-      const deployBtn = document.createElement('button');
-      deployBtn.innerText = `🪖 師団配備 (${cost} PP)`;
-      deployBtn.onclick = deployDivision;
-      btnContainer.appendChild(deployBtn);
-
-      p.adj.forEach(adjId => {
-        const target = provinces[adjId];
-        if (target && target.owner !== myFaction) {
-          const atkBtn = document.createElement('button');
-          atkBtn.style.background = "var(--accent-red)";
-          atkBtn.innerText = `⚔️ ${target.name}へ進軍`;
-          atkBtn.onclick = () => attackTarget(target.id);
-          btnContainer.appendChild(atkBtn);
-        }
-      });
-    }
-  }
-  drawMap();
-}
-</script>
-</body>
-</html>
+const D=[["USA","アメリカ","#4a78b5",12,"W","-124.7,48.4 -123,38.5 -117,32.5 -111,31.3 -106.5,31.8 -104,29.5 -99,26.5 -97.2,25.9 -97,28 -94,29.5 -90,29 -85,29.7 -82,26 -80,25.2 -80.5,30 -76,35 -74,40 -70,41.7 -70,43.8 -67,44.8 -69,47.4 -75,45 -79,43.3 -83,46 -88,48 -95,49 -123,49"],["CAN","カナダ","#c0605a",4,"W","-141,69.6 -128,70 -115,68.5 -100,68 -95,72 -85,70 -82,66 -87,64 -94,60 -92,57 -82,52 -79,55 -77,60 -70,59 -64,60 -61,55 -66,50 -60,47 -64,45 -67,45 -69,47.4 -75,45 -79,43.3 -83,46 -88,48 -95,49 -123,49 -125,50 -130,54 -133,58 -141,60"],["MEX","メキシコ","#5a9a62",3,"","-117,32.5 -111,31.3 -106.5,31.8 -104,29.5 -99,26.5 -97.2,25.9 -97.5,22 -96,19 -94,18 -91,18.5 -90.5,21 -87,21.5 -87.5,18 -92,15 -96,15.7 -102,18 -105.5,20 -105,23 -109,26 -112,29 -115,30 -114.5,31.5"],["BRA","ブラジル","#6fb34a",5,"","-60,5 -52,4.5 -50,0 -44,-2.5 -35,-5.5 -35,-9 -39,-15 -40,-22 -45,-23.5 -48,-26 -53,-33.7 -57.5,-30.3 -55,-27 -54,-25.5 -58,-22 -58,-17 -62,-13 -69,-11 -73,-7.5 -70,-4 -70,1 -67,2 -64,4"],["ARG","アルゼンチン","#7aa8c9",2,"","-66,-22 -62.5,-22 -58,-25 -54.5,-26 -53.7,-28 -57.5,-30.3 -58,-34 -57,-36 -62,-39 -65,-41 -65,-45 -67.5,-46 -66,-48 -69,-51.5 -68.5,-54 -72,-53.5 -72,-50 -72,-42 -71,-36 -70,-30 -69,-27 -68,-23"],["GBR","イギリス","#c94a6b",5,"W","-5.5,50 1.5,51 1.7,52.7 -0.5,54 -2,55.8 -2.5,57.7 -4,58.6 -6.5,57.5 -5.5,55.5 -3,54.5 -4.5,53.3 -3,53.3 -5,51.7 -3.5,51.4"],["FRA","フランス","#5a7fd0",5,"W","-4.7,48.4 -1.5,48.7 1.5,50.2 2.5,51 4.5,49.5 6,49.5 8,48.9 7.5,47.5 6,46.2 7,44 3.2,43 3,42.4 -1.7,43.4 -1.2,46 -2,47.2"],["ESP","スペイン","#d9a03a",3,"W","-9,43 -1.7,43.4 3,42.4 3.3,41.8 0,39.5 -0.7,37.5 -2,36.7 -5.3,36 -6.3,36.8 -7.4,37.2 -8.9,37 -8.8,41.5"],["DEU","ドイツ","#8a8a8a",6,"W","6,51.5 6,53.5 8.5,55 14,54 14.7,51 12.5,50.2 13.5,48.7 13,47.5 8,47.6 8,49 6.5,49.5"],["POL","ポーランド","#d46a6a",3,"W","14.2,54 19,54.4 23.5,54 23.5,52 23.7,51 24,50.3 22.5,49 19,49.4 15,50.8 14.7,51"],["UKR","ウクライナ","#e0c840",3,"","22.5,49 24,50.3 23.7,51.5 28,52 32,52 35.5,51.5 38,50 40,49.5 38,47.2 35,46.5 36,45.3 33,44.5 32,46 30,45.5 29.5,46 28,48.2 26,48.2 24,47.9"],["RUS","ロシア","#8a3b3b",9,"E","28,69.5 32,69.5 41,67 41,66 33,66.5 40,64.5 44,66 44,68 60,69 68,69 70,73 80,73.5 100,76 105,77.5 113,74 130,71.5 140,72.5 160,70 170,70 180,69 180,65 178,64.5 170,60 163,58 163,56 156,51 156,57 160,61 150,59.5 143,59 137,54 140,48 132,43 131,43 135,48 120,53 117,50 108,50 98,52 88,49.5 80,51 70,55 61,50.5 50,51 47.5,45.5 48,42 40,43.6 37.5,45 37.5,47 40,48 40,49.5 36,51 32,52 31.5,53.7 28,56 28,60 30,62 30,65 29.5,67"],["TUR","トルコ","#c97a3a",4,"W","26,40 26.3,41.7 28,41.9 31.5,41.1 36,42 41.5,41.5 43.5,41.1 44.5,39.5 44,37.2 42.5,37 38,36.8 36.2,36.6 36,36 32.5,36 30.5,36.8 28,36.7 26.3,38.2"],["IRN","イラン","#3a9a8a",3,"E","44,39.5 48,38.5 49,37.5 54,37 56,38 60.5,36.5 61,34 60.5,29.8 63,26.5 61.5,25.2 57,25.7 54,26.7 51,27.7 49,30 48,30 46,33 45.5,35.5 44,37.2"],["SAU","サウジ","#7a9a3a",3,"","36.5,29.5 38,31.5 39,32 42,31 47.5,29 48.6,28 50,26.5 51.5,24.5 52,22.8 55,22.5 55.2,20 52,19 43.5,17.5 42.7,16 40.5,20 38,24"],["EGY","エジプト","#b09a5a",2,"","25,31.6 31.5,31.5 34.3,31.3 34.8,29.5 34,27.8 32.6,29.9 35.5,24 37,22 25,22"],["NGA","ナイジェリア","#4a8a4a",2,"","3.6,6.4 5,5.5 8.5,4.5 9.8,6 12,7.5 14.5,12 14,13 13,13.7 9,13.8 4,13.5 3,12 3.6,9.8 2.8,6.5"],["ZAF","南アフリカ","#9a6ab0",2,"","16.5,-28.6 17.5,-32.5 19,-34.5 22,-34 26,-33.7 30,-31 32.5,-28.5 32.8,-26.8 31.3,-25.7 31.5,-23.5 29.5,-22.2 26,-24.5 22.5,-26 20,-25 20,-28.5"],["IND","インド","#e08a3a",7,"","68.2,23.6 70,21 72.8,19 73.7,15.5 76.3,9.5 77.5,8 80,10 80.3,13.5 83,17 87,21.5 89,22 88.5,26 92,26 96,28 94,29 91,28 88,27.5 85,28 81,30 79,32.5 78,35 75,36 74,34.5 74.5,32.5 74,31 71,28 70.5,25"],["CHN","中国","#d03030",12,"E","74,39 80,42 83,45 87,49 91,45.5 96,43 105,41.8 111,43.5 116,46 120,47 118,49.8 122,53.4 127,50 131,47.8 134,48.3 130,42.7 125,40 121.5,39 122,37 119,35 122,31 121.5,28 119,25 114,22.4 110,21 108,21.5 106,22.5 101,21.5 98,24 98,28 94,29 91,28 88,27.5 85,28 81,30 79,32.5 78,35 75,36.5"],["KOR","韓国","#5a9ad0",4,"W","126.5,37.8 129,37 129.4,35.5 128,34.7 126.3,34.4 126.5,36.5 126,37.5"],["JPN","日本","#f0f0f0",6,"W","130.5,31.2 132,33.5 135,33.5 136.8,34.5 140,35 141,37.5 141.5,40.5 140.5,41.5 141.5,45.4 145.5,43.3 143,42 140,42 140,40 139.5,38 137,37 136,35.7 132,35.5 130.8,34"],["IDN","インドネシア","#c9603a",4,"","95.3,5.6 103.5,1 106,-3 105.8,-6 114,-8.2 115.5,-8.7 106,-7.3 101,-3"],["AUS","オーストラリア","#d9c05a",4,"W","114,-22 114,-26 115,-34 118,-35 124,-33.7 129,-31.5 135,-34.8 138,-35.5 140,-38 146,-39 150,-37.5 153,-31 153,-25 146,-19 142,-10.7 141,-17 136,-12 131,-11.3 129,-15 126,-14 122,-17"]];
+D.forEach(d=>d[5]=d[5].split(' ').map(q=>{const[a,b]=q.split(',');return((+a+170)*2.778|0)+','+((78-b)*3.55|0)}).join(' '));
+const $=id=>document.getElementById(id),K=(a,b)=>[a,b].sort().join(),SL={},N={},C={},W={},FC={},A={},B={};
+D.forEach(d=>{const i=d[0];N[i]=d[1];C[i]=d[2];W[i]=d[3];FC[i]=d[4];A[i]=[];const p=d[5].split(' ').map(s=>s.split(',').map(Number)),x=p.map(a=>a[0]),y=p.map(a=>a[1]);B[i]=[Math.min(...x),Math.max(...x),Math.min(...y),Math.max(...y)]});
+const LAND='USA-CAN USA-MEX BRA-ARG FRA-ESP FRA-DEU DEU-POL POL-UKR POL-RUS UKR-RUS RUS-CHN CHN-IND CHN-KOR TUR-IRN TUR-SAU IND-IRN EGY-SAU NGA-EGY NGA-ZAF',SEA='GBR-FRA GBR-DEU GBR-ESP USA-GBR CAN-GBR ESP-NGA BRA-NGA BRA-ZAF MEX-BRA TUR-UKR TUR-RUS TUR-EGY SAU-IRN IRN-RUS RUS-JPN JPN-KOR JPN-CHN USA-JPN IDN-CHN IDN-IND IDN-AUS IND-SAU AUS-JPN';
+LAND.split(' ').forEach(e=>{const[a,b]=e.split('-');A[a].push(b);A[b].push(a)});SEA.split(' ').forEach(e=>{const[a,b]=e.split('-');A[a].push(b);A[b].push(a);SL[K(a,b)]=1});
+const xy=s=>s.split(' ').map(q=>{const[a,b]=q.split(',');return((+a+170)*2.778|0)+','+((78-b)*3.55|0)}).join(' '),
+TR={USA:'p',CAN:'f',MEX:'m',BRA:'j',ARG:'p',GBR:'p',FRA:'p',ESP:'m',DEU:'f',POL:'p',UKR:'p',RUS:'f',TUR:'m',IRN:'m',SAU:'d',EGY:'d',NGA:'j',ZAF:'m',IND:'p',CHN:'m',KOR:'m',JPN:'m',IDN:'j',AUS:'d'},
+TN={p:'平原',m:'山岳',f:'森林',j:'ジャングル',d:'砂漠'},TD={p:1,m:1.3,f:1.15,j:1.2,d:1},TA={p:1.15,m:.7,f:.85,j:.7,d:1.1},
+Z=[["m","-122,56 -112,56 -105,46 -106,36 -109,33 -111,37 -110,46 -118,52"],["m","-84,35 -78,38 -72,43 -74,44 -80,40 -84,36"],["m","-108,30 -104,26 -100,20 -104,19 -108,24"],["m","-71,-18 -68,-24 -70,-34 -72,-42 -72,-52 -71,-52 -69,-40 -68,-30 -69,-20"],["j","-72,-4 -62,3 -52,0 -48,-6 -56,-11 -66,-10"],["m","-1,43 2,42.7 3,43 -1,43.4"],["m","6,46 10,46.6 13,47 12,46.4 7,45.8"],["m","58,60 60,56 59,52 61,52 62,58 60,62"],["m","38,41 46,42 48,39 56,37 62,34 60,29 55,27 50,30 46,34 42,37 36,38"],["m","74,36 80,35 88,28 96,28 98,32 90,34 82,36"],["m","74,40 82,42 90,43 84,40"],["d","-10,28 10,32 25,30 30,22 20,17 5,18 -8,20"],["d","36,28 48,28 56,22 52,18 44,17 38,22"],["d","92,44 104,44 110,41 100,38 94,40"],["d","122,-20 134,-22 140,-26 132,-30 124,-28"],["d","52,35 60,34 62,30 56,28 52,31"],["j","95,5 105,2 106,-6 100,-2"],["j","4,6 14,6 14,9 4,9"],["f","30,64 50,64 70,62 90,60 110,58 130,58 140,52 120,52 90,54 60,56 40,56"],["f","-130,56 -110,58 -90,56 -75,52 -66,50 -80,48 -100,50 -120,52"],["f","6,48 14,53 24,53 18,50 10,48"],["t","30,69 70,72 110,76 150,70 175,69 170,66 130,68 90,70 60,68 40,67"],["t","-140,69 -110,68 -95,72 -85,70 -90,64 -110,64 -135,66"],["m","128,35 138,38 141,41 135,36"]],
+PAT='<defs><pattern id="tzm" width="12" height="10" patternUnits="userSpaceOnUse"><path d="M1 9L5 2L9 9Z" fill="#4a3a2a" opacity=".75"/></pattern><pattern id="tzd" width="8" height="8" patternUnits="userSpaceOnUse"><rect width="8" height="8" fill="#e0c070" opacity=".4"/><circle cx="2" cy="2" r=".8" fill="#8a6a20"/><circle cx="6" cy="6" r=".8" fill="#8a6a20"/></pattern><pattern id="tzf" width="9" height="9" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="2.4" fill="#17451f" opacity=".7"/></pattern><pattern id="tzj" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#0f6a2a" opacity=".5"/><circle cx="3" cy="3" r="2" fill="#083a14" opacity=".75"/></pattern><pattern id="tzt" width="8" height="8" patternUnits="userSpaceOnUse"><rect width="8" height="8" fill="#e4edf2" opacity=".4"/><path d="M1 6H5" stroke="#8fa8b6"/></pattern><clipPath id="lc">'+D.map(d=>`<polygon points="${d[5]}"/>`).join('')+'</clipPath></defs>',
+TERR=()=>'<g clip-path="url(#lc)" style="pointer-events:none">'+Z.map(z=>`<polygon points="${xy(z[1])}" fill="url(#tz${z[0]})"/>`).join('')+'</g>';
+let h=PAT+[100,200,300,400].map(y=>`<path d="M0 ${y}H1000" stroke="#ffffff14"/>`).join('')+[200,400,600,800].map(x=>`<path d="M${x} 0V500" stroke="#ffffff14"/>`).join('');D.forEach(d=>h+=`<polygon id="p${d[0]}" points="${d[5]}" onclick="tap('${d[0]}')"/>`);
+h+=TERR();
+D.forEach(d=>{const b=B[d[0]],cx=(b[0]+b[1])/2,cy=(b[2]+b[3])/2;h+=`<text id="t${d[0]}" class="t" x="${cx}" y="${cy+3}"/><text id="n${d[0]}" class="n" x="${cx}" y="${cy+14}"/>`});
+$('map').innerHTML=h;
+$('cs').innerHTML=D.map(d=>`<option value="${d[0]}">${d[1]}</option>`).join('');
+let G,me,isH=true,sel,tgt,dc,pc,gc,timer;
+const war=(a,b)=>!!G.war[K(a,b)],owned=o=>Object.keys(G.st).filter(i=>G.st[i].o==o);
+const dt=()=>new Date(2026,0,1+G.day).toLocaleDateString('ja-JP',{year:'numeric',month:'numeric',day:'numeric'});
+const lg=t=>{G.log.unshift(dt()+' '+t);G.log.length=Math.min(G.log.length,10)};
+const DT={inf:['歩',1,1,5],mot:['機',1.3,1.1,8],arm:['戦',2,1.3,12],art:['砲',1.5,.6,8]},nd=k=>({k,h:100}),sy=s=>{s.t=s.d.length;s.a=s.d.filter(x=>x.k=='arm').length;return s};
+function mk(i,w){const s={o:i,d:[],n:w>>1,f:w>>2},a=w>=9?3:w>=5?1:0,m=w>=7?w>>1:0;for(let k=0;k<w*2;k++)s.d.push(nd(k<a?'arm':k<a+m?'mot':'inf'));return sy(s)}
+function init(){G={mp:{},pp:{},fc:{},fp:{},day:0,sp:0,st:{},res:{},war:{},log:[],pl:{},rp:{},rs:{},sb:{},po:{},ld:{},el:{},nk:{},su:{},ev:{}};D.forEach(d=>{const i=d[0],w=d[3];G.st[i]=mk(i,w);G.res[i]=20;G.mp[i]=w*40;G.pp[i]=30;G.fc[i]=[];G.fp[i]=null;G.rp[i]=0;G.sb[i]=70;G.po[i]=0;G.ld[i]=Math.random()*4|0;G.el[i]=100+Math.random()*1300|0;G.nk[i]=NU.includes(i)?3:0;G.ev[i]=0;G.rs[i]=w>=9?['ind1','inf1','arm1']:w>=5?['inf1']:[]});G.war[K("RUS","UKR")]=1;lg('2026年1月1日 世界は緊張の中にある')}
+const TK=[["ind1","工業化",30,"","収入+25%・機械化師団"],["ind2","自動化",70,"ind1","収入+25%"],["inf1","近代歩兵",30,"","防御+15%・砲兵師団"],["inf2","特殊部隊",70,"inf1","攻撃+15%"],["arm1","機甲化",40,"","機甲師団を解禁(攻撃x2)"],["arm2","主力戦車",90,"arm1","機甲の攻撃x2.6"],["air1","航空優勢",50,"","攻撃+10%"],["air2","精密誘導",100,"air1","攻撃+15%"],["nuc","核開発",200,"ind2","核弾頭の製造を解禁"]];
+const hv=(o,k)=>G.rs[o].includes(k),POL=["平時","戦時経済","総動員"];
+const inc=o=>(1+.25*hv(o,'ind1')+.25*hv(o,'ind2')+(G.po[o]?.3:0)+(G.ld[o]==1?.15:0)+(hf(o,'ind')?.15:0))*(G.sb[o]<30?.7:1)*(G.ev[o]>G.day?.7:1),atk=o=>1+.15*hv(o,'inf2')+.1*hv(o,'air1')+.15*hv(o,'air2')+(G.ld[o]==0?.1:0)+(hf(o,'air')?.05:0),dfn=o=>1.25*(1+.15*hv(o,'inf1'));
+const FK=[["ind","工業化計画",20,"","収入+15%"],["mil","軍備拡張",20,"","人的資源の回復+25%"],["dip","外交攻勢",20,"","安定度+10"],["res","研究推進",25,"ind","研究+25%"],["con","徴兵制度改革",25,"mil","徴兵費-20%"],["ppl","国民統合",25,"dip","安定度の回復が早まる"],["wr","戦時動員体制",35,"con","政策による安定度低下を半減"],["air","航空計画",30,"res","空軍+2・攻撃+5%"]],hf=(o,k)=>G.fc[o].includes(k);
+function eco(o,m){const V=m.reduce((a,i)=>a+W[i],0);G.mp[o]=Math.min(V*60,G.mp[o]+V*.4*(hf(o,'mil')?1.25:1));G.pp[o]=Math.min(200,G.pp[o]+1+(G.sb[o]>60?.3:0));const f=G.fp[o];if(f&&--f.left<=0){fdone(o,f.id);G.fp[o]=null}if(!G.fp[o]&&!G.pl[o]){const k=FK.find(x=>!hf(o,x[0])&&(!x[3]||hf(o,x[3])));if(k&&Math.random()<.05)G.fp[o]={id:k[0],left:k[2]}}}
+function fdone(o,k){G.fc[o].push(k);const q=FK.find(x=>x[0]==k);lg(N[o]+'が国家方針「'+q[1]+'」を完了');if(k=='dip')G.sb[o]=Math.min(100,G.sb[o]+10);if(k=='air')G.st[owned(o)[0]].f+=2}
+const NU=['USA','RUS','CHN','GBR','FRA','IND'],GV='0000000000'+'21211120010020',GN=['民主制','権威主義','混合体制'],LT=[['戦略家','攻撃+10%'],['経済通','収入+15%'],['改革派','研究+30%'],['強硬派','徴兵費-20%']],gv=o=>+GV[D.findIndex(d=>d[0]==o)],sea=(f,t)=>!!SL[K(f,t)];
+function ev(o,m){const g=gv(o),s=G.sb;
+if(G.day>=G.el[o]&&g!=1){G.el[o]+=1460;if(s[o]>=45||Math.random()<.35){s[o]=Math.min(100,s[o]+8);lg(N[o]+'選挙:与党が勝利')}else{G.ld[o]=Math.random()*4|0;G.po[o]=0;s[o]=Math.min(100,s[o]+15);lg(N[o]+'選挙:政権交代(新指導者:'+LT[G.ld[o]][0]+')')}}
+if(g!=0&&s[o]<20&&Math.random()<.02){G.ld[o]=Math.random()*4|0;s[o]=55;lg(N[o]+'でクーデター発生')}
+const r=Math.random();if(r<.008){if(s[o]<55&&G.po[o]){G.ev[o]=G.day+10;lg(N[o]+'でゼネスト(収入-30%)')}else if(r<.004){G.res[o]+=20;lg(N[o]+'で好景気(+20)')}else{s[o]=Math.max(0,s[o]-5);lg(N[o]+'で大規模デモ')}}}
+function sup(){const su={};Object.keys(N).forEach(o=>{const m=owned(o);if(!m.length)return;const q=G.st[o].o==o?[o]:[],v=new Set(q);while(q.length){const c=q.pop();A[c].forEach(j=>{if(G.st[j].o==o&&!v.has(j)){v.add(j);q.push(j)}})}m.forEach(i=>su[i]=v.has(i))});G.su=su;Object.keys(su).forEach(i=>{const s=G.st[i];if(!su[i])s.d.forEach(x=>x.h=Math.max(5,x.h-1));else s.d.forEach(x=>{if(x.h<100)x.h++})})}
+function dw(a,b){G.war[K(a,b)]=1;lg(N[a]+'が'+N[b]+'に宣戦布告！');Object.keys(N).forEach(c=>{if(c==a||c==b||!owned(c).length||!FC[c])return;if(FC[c]==FC[b]&&FC[b]!=FC[a]&&!war(c,a)){G.war[K(c,a)]=1;lg(N[c]+'が'+N[b]+'側で参戦')}else if(FC[c]==FC[a]&&FC[a]!=FC[b]&&!war(c,b)){G.war[K(c,b)]=1;lg(N[c]+'が'+N[a]+'側で参戦')}})}
+function fi(f,t,u,o){const s=G.st[f],T=G.st[t],pv=T.o,at=u.reduce((a,x)=>a+DT[x.k][1]*(x.k=='arm'&&hv(o,'arm2')?1.3:1)*(x.k=='arm'?TA[TR[t]]:1)*x.h/100,0)*atk(o)*(1+Math.min(.5,s.f*.08))*(G.su[f]===false?.7:1)*(sea(f,t)&&s.n<T.n?.75:1)*(.85+Math.random()*.3),df=T.d.reduce((a,x)=>a+DT[x.k][2]*x.h/100,0)*dfn(T.o)*(1+Math.min(.5,T.f*.08))*TD[TR[t]],w=at>df,la=(8+50*Math.min(1,df/Math.max(at,.1)))|0,ld=(8+50*Math.min(1,at/Math.max(df,.1)))|0;u.forEach(x=>x.h-=la);let sv=u.filter(x=>x.h>0);if(w&&!sv.length){u[0].h=10;sv=[u[0]]}
+if(w){T.o=o;T.d=sv;G.sb[o]=Math.min(100,G.sb[o]+2);G.sb[pv]=Math.max(0,G.sb[pv]-6-(t==pv?10:0));lg(N[o]+'が'+N[t]+'を占領');if(!owned(pv).length)lg(N[pv]+'は滅亡した')}else{T.d.forEach(x=>x.h-=ld);T.d=T.d.filter(x=>x.h>0);s.d.push(...sv);lg(N[o]+'の'+N[t]+'攻撃は失敗')}sy(s);sy(T)}
+function ex(o,a,g){
+if(a=='train'){const s=G.st[g[0]],y=g[2]|0,k=['inf','arm','','','mot','art'][y],ok=y==2||y==3||k=='inf'||hv(o,{arm:'arm1',mot:'ind1',art:'inf1'}[k]),c=(y==2?10:y==3?8:DT[k][3])*g[1]*(k=='inf'&&G.po[o]==2?.6:1)*(G.ld[o]==3?.8:1)*(hf(o,'con')?.8:1);if(s&&s.o==o&&ok&&G.res[o]>=c&&(y==2||y==3||G.mp[o]>=g[1])){G.res[o]-=c;if(y==2)s.n+=g[1];else if(y==3)s.f+=g[1];else{G.mp[o]-=g[1];for(let q=0;q<g[1];q++)s.d.push(nd(k));sy(s)}}}
+else if(a=='atk'||a=='mv'){const[f,t,fr]=g,s=G.st[f],T=G.st[t],aa=Array.isArray(fr);if(!s||!T||s.o!=o||!A[f].includes(t)||s.t<1||(!aa&&s.t<2))return;const ix=aa?fr.filter(j=>s.d[j]):s.d.map((x,j)=>j).sort((p,q)=>s.d[q].h-s.d[p].h).slice(0,Math.max(1,Math.min(s.t-1,Math.floor(s.t*fr))));if(!ix.length||(sea(f,t)&&s.n<Math.ceil(ix.length/5)))return;const u=ix.map(j=>s.d[j]);if(a=='mv'&&T.o==o){s.d=s.d.filter((x,j)=>!ix.includes(j));T.d.push(...u);sy(s);sy(T)}else if(a=='atk'&&T.o!=o&&war(o,T.o)){s.d=s.d.filter((x,j)=>!ix.includes(j));sy(s);fi(f,t,u,o)}}
+else if(a=='dw'){const b=g[0];if(b!=o&&G.st[b]&&owned(b).length&&!war(o,b)&&(!G.pl[o]||G.pp[o]>=20)){if(G.pl[o])G.pp[o]-=20;dw(o,b)}}
+else if(a=='pc'){const b=g[0];if(war(o,b)&&(G.pl[b]||Math.random()<.5)){delete G.war[K(o,b)];lg(N[o]+'と'+N[b]+'が講和')}else lg(N[b]+'は講和を拒否')}
+else if(a=='sp'&&G.pl[o]=='h')G.sp=g[0];else if(a=='rs'){const k=TK.find(x=>x[0]==g[0]);if(k&&!hv(o,k[0])&&(!k[3]||hv(o,k[3]))&&G.rp[o]>=k[2]){G.rp[o]-=k[2];G.rs[o].push(k[0]);lg(N[o]+'が「'+k[1]+'」を研究')}}else if(a=='po'){if(!G.pl[o]||G.pp[o]>=15){if(G.pl[o])G.pp[o]-=15;G.po[o]=g[0]}}else if(a=='fc'){const k=FK.find(x=>x[0]==g[0]);if(k&&!G.fp[o]&&!hf(o,k[0])&&(!k[3]||hf(o,k[3])))G.fp[o]={id:k[0],left:k[2]}}else if(a=='ar'){const s=G.st[g[0]],T=G.st[g[1]];if(s&&T&&s.o==o&&s.f>0&&A[g[0]].includes(g[1])&&war(o,T.o)){const d=s.f*6;T.d.forEach(x=>x.h-=Math.ceil(d/Math.max(1,T.t)));T.d=T.d.filter(x=>x.h>0);sy(T);if(Math.random()<.3)s.f--;lg(N[o]+'の空爆:'+N[g[1]]+'に'+d+'損害')}}else if(a=='nb'){if((G.nk[o]>0||hv(o,'nuc'))&&G.res[o]>=60){G.res[o]-=60;G.nk[o]++}}else if(a=='nu'){const T=G.st[g[0]];if(T&&G.nk[o]>0&&war(o,T.o)){G.nk[o]--;const v=T.o;T.d=T.d.filter((x,j)=>j%5==0);sy(T);T.n=0;T.f=0;G.sb[v]=Math.max(0,G.sb[v]-15);lg('☢'+N[o]+'が'+N[g[0]]+'に核攻撃！');Object.keys(N).forEach(c=>{if(owned(c).length&&c!=o)G.sb[c]=Math.max(0,G.sb[c]-4)});if(G.nk[v]>0){const r=owned(o).sort((a,b)=>W[b]-W[a])[0],R=G.st[r];G.nk[v]--;R.d=R.d.filter((x,j)=>j%5==0);sy(R);G.sb[o]=Math.max(0,G.sb[o]-15);lg('☢'+N[v]+'の報復核攻撃:'+N[r])}}}}
+function ai(o){if(G.day%10==0)G.po[o]=Object.keys(G.war).some(k=>k.split(',').includes(o))?1:0;if(Math.random()<.1){const k=TK.find(x=>!hv(o,x[0])&&(!x[3]||hv(o,x[3]))&&G.rp[o]>=x[2]);if(k)ex(o,'rs',[k[0]])}const m=owned(o),fr=m.filter(i=>A[i].some(j=>war(o,G.st[j].o))),pool=fr.length?fr:m;
+if(G.res[o]>=10&&Math.random()<.3)ex(o,'train',[pool[Math.random()*pool.length|0],Math.min(G.mp[o]|0,Math.floor(G.res[o]/(hv(o,'arm1')?12:5))),hv(o,'arm1')&&Math.random()<.4?1:Math.random()<.2?2:Math.random()<.25?3:0]);
+if(Object.keys(G.war).some(k=>k.split(',').includes(o)))m.forEach(i=>{const s=G.st[i];if(s.t<4||Math.random()>.2)return;const e=A[i].filter(j=>war(o,G.st[j].o)).sort((a,b)=>G.st[a].t-G.st[b].t);if(e.length&&s.t*.7>G.st[e[0]].t*1.4)ex(o,'atk',[i,e[0],.7])});
+else if(G.day>30&&Math.random()<.003)for(const i of m){const j=A[i].find(j=>{const T=G.st[j];return T.o!=o&&!(FC[o]&&FC[o]==FC[T.o])&&G.st[i].t>T.t*1.5});if(j){dw(o,G.st[j].o);break}}}
+function tick(){G.day++;Object.keys(G.st).forEach(i=>{const o=G.st[i].o;G.res[o]+=W[i]*.3*inc(o);G.rp[o]+=W[i]*.12*(G.ld[o]==2?1.3:1)*(hf(o,'res')?1.25:1)});
+Object.keys(N).forEach(o=>{const m=owned(o);if(!m.length)return;const w=Object.keys(G.war).filter(k=>k.split(',').includes(o)).length,s=G.sb;s[o]=Math.max(0,Math.min(100,s[o]+(w?-.08*w*[1.6,.8,1.2][gv(o)]:(hf(o,'ppl')?.25:.15))-[0,.1,.25][G.po[o]]*(hf(o,'wr')?.5:1)));if(s[o]<15&&Math.random()<.1){const i=m[Math.random()*m.length|0],q=G.st[i];q.d=q.d.filter((x,j)=>j%2==0);sy(q);lg(N[o]+'の'+N[i]+'で反乱！')}ev(o,m);eco(o,m);if(!G.pl[o])ai(o)});sup();
+const tw=Object.values(W).reduce((a,b)=>a+b),sc={};Object.keys(G.st).forEach(i=>sc[G.st[i].o]=(sc[G.st[i].o]||0)+W[i]);for(const o in sc)if(sc[o]>=tw/2&&G.sp){G.sp=0;lg('★'+N[o]+'が世界の過半を支配し勝利！')}bc();rd()}
+function loop(){clearTimeout(timer);if(G.sp)tick();timer=setTimeout(loop,[300,1000,500,200][G.sp])}
+const snd=o=>{if(dc&&dc.readyState=='open')dc.send(JSON.stringify(o))},bc=()=>{if(isH)snd({t:'s',g:G})};
+function act(a,...g){if(isH){ex(me,a,g);bc();rd()}else snd({t:'c',a,g})}
+function tap(i){if(mvd>8)return;const ss=sel&&G.st[sel],adj=ss&&ss.o==me&&sel!=i&&A[sel].includes(i);if(adj&&tgt!=i)tgt=i;else{sel=i;tgt=null;sx=[]}rd()}
+let sx=[];const fr=f=>sx.length?JSON.stringify(sx):f,tg=j=>{sx.includes(j)?sx.splice(sx.indexOf(j),1):sx.push(j);rd()};
+const bt=(l,c,on)=>`<button class="${on?'on':''}" onclick="${c}">${l}</button>`;
+function rd(){if(!G)return;D.forEach(d=>{const i=d[0],s=G.st[i],p=$('p'+i);p.setAttribute('fill',C[s.o]);p.setAttribute('stroke',i==sel?'#ffd34d':i==tgt?'#ff4040':'#000a');p.setAttribute('stroke-width',i==sel||i==tgt?3:1);$('t'+i).textContent=Math.round(s.t)+(G.su[i]===false?'⚠':'')+(s.n?'⚓':'')+(s.f?'✈':'');$('n'+i).textContent=N[i]+(s.o!=i?'〔'+N[s.o]+'〕':'')+(G.pl[s.o]&&s.o==i?'★':'')});
+const m=owned(me),tot=m.reduce((a,i)=>a+G.st[i].t,0),en=Object.keys(N).filter(c=>war(me,c)&&owned(c).length).map(c=>N[c]).join('、')||'なし';
+$('top').innerHTML=`<b>${N[me]}</b> 資源${Math.floor(G.res[me])} 人${Math.floor(G.mp[me])} 政${Math.floor(G.pp[me])} 研究${Math.floor(G.rp[me])} 安定${Math.round(G.sb[me])}% 師団${Math.round(tot)}(機甲${m.reduce((a,i)=>a+G.st[i].a,0)}) 領土${m.length} 海${m.reduce((a,i)=>a+G.st[i].n,0)} 空${m.reduce((a,i)=>a+G.st[i].f,0)} 核${G.nk[me]} ${GN[gv(me)]}/${LT[G.ld[me]][0]} ｜${dt()}｜`+[['⏸',0],['▶',1],['▶▶',2],['▶▶▶',3]].map(a=>bt(a[0],`act('sp',${a[1]})`,G.sp==a[1])).join('')+bt('研究','rsOpen()')+bt('方針','fcOpen()')+bt('＋','zm(.7)')+bt('－','zm(1.4)')+bt('⌂','zm(0)')+((G.nk[me]>0||hv(me,'nuc'))?bt('核製造(60)',"act('nb')"):'')+bt('政策:'+POL[G.po[me]],`act('po',${(G.po[me]+1)%3})`)+(isH?bt('保存','sv()')+bt('読込','ld()'):'')+`<span>交戦:${en}</span>`+(isH?bt('P2P',"ov.classList.remove('h');$('m').classList.add('h');$('hs').classList.remove('h')"):'');
+let p='';if(!m.length)p='<b>国は滅亡した…</b>';else if(sel){const s=G.st[sel];p=`<div><b>${N[sel]}</b> 所有:${N[s.o]} 師団:${Math.round(s.t)}(機甲${s.a}) 海${s.n} 空${s.f} 価値:${W[sel]} 地形:${TN[TR[sel]]}</div>`+(s.o==me?`<div>${s.d.map((x,j)=>`<span class="dv${sx.includes(j)?' on':''}" onclick="tg(${j})">${DT[x.k][0]}${x.h}</span>`).join('')}</div>`:'');
+if(s.o==me){p+=bt('歩兵+1',`act('train','${sel}',1,0)`)+bt('歩兵+5',`act('train','${sel}',5,0)`)+(hv(me,'arm1')?bt('機甲+1(12)',`act('train','${sel}',1,1)`):'')+(hv(me,'ind1')?bt('機械化+1(8)',`act('train','${sel}',1,4)`):'')+(hv(me,'inf1')?bt('砲兵+1(8)',`act('train','${sel}',1,5)`):'')+bt('海軍+1(10)',`act('train','${sel}',1,2)`)+bt('空軍+1(8)',`act('train','${sel}',1,3)`);if(tgt){const T=G.st[tgt];p+=`<div>→ ${N[tgt]}(${N[T.o]})</div>`;if(T.o==me)p+=bt('移動 半数',`act('mv','${sel}','${tgt}',${fr(.5)})`)+bt('移動 全軍',`act('mv','${sel}','${tgt}',${fr(1)})`);else if(war(me,T.o))p+=bt('攻撃 半数',`act('atk','${sel}','${tgt}',${fr(.5)})`)+bt('攻撃 全軍',`act('atk','${sel}','${tgt}',${fr(1)})`)+(G.st[sel].f?bt('空爆',`act('ar','${sel}','${tgt}')`):'');else p+=bt('宣戦布告:'+N[T.o],`act('dw','${T.o}')`)}else p+='<div>隣接する地域をタップで対象指定</div>'}
+else p+=war(me,s.o)?bt('講和:'+N[s.o],`act('pc','${s.o}')`)+(G.nk[me]>0?bt('☢核攻撃',`act('nu','${sel}')`):''):bt('宣戦布告:'+N[s.o],`act('dw','${s.o}')`)}
+else p='自国領をタップして選択';$('pn').innerHTML=p;$('lg').innerHTML=G.log.slice(0,4).join('<br>')}
+function st0(sp){me=$('cs').value;isH=true;init();G.pl[me]='h';G.sp=sp;sel=me;ov.classList.add('h');loop();rd()}
+$('solo').onclick=()=>st0(1);
+$('host').onclick=()=>{st0(0);ov.classList.remove('h');$('m').classList.add('h');$('hs').classList.remove('h')};
+$('join').onclick=()=>{me=$('cs').value;isH=false;$('m').classList.add('h');$('js').classList.remove('h')};
+function rsOpen(){const d=$('rsd');d.classList.remove('h');d.innerHTML=`<h1>研究 (RP ${Math.floor(G.rp[me])})</h1>`+TK.map(k=>{const ok=hv(me,k[0]),can=!ok&&(!k[3]||hv(me,k[3]));return `<p>${ok?'✅':can?'':'🔒'} <b>${k[1]}</b> (${k[2]}RP) ${k[4]} ${can?bt('研究',`act('rs','${k[0]}');rsOpen()`):''}</p>`}).join('')+bt('閉じる',"$('rsd').classList.add('h')")}
+function fcOpen(){const d=$('rsd');d.classList.remove('h');const f=G.fp[me];d.innerHTML=`<h1>国家方針 (政治力 ${Math.floor(G.pp[me])})</h1><p>宣戦布告=政治力20 / 政策変更=15</p>`+(f?`<p>進行中: ${FK.find(x=>x[0]==f.id)[1]} 残り${f.left}日</p>`:'')+FK.map(k=>{const ok=hf(me,k[0]),can=!ok&&!f&&(!k[3]||hf(me,k[3]));return `<p>${ok?'✅':can?'':'🔒'} <b>${k[1]}</b> (${k[2]}日) ${k[4]} ${can?bt('開始',`act('fc','${k[0]}');fcOpen()`):''}</p>`}).join('')+bt('閉じる',"$('rsd').classList.add('h')")}
+function sv(){try{localStorage.setItem('w26',JSON.stringify({G,me}));lg('保存しました')}catch(e){}rd()}
+function ld(){try{const x=JSON.parse(localStorage.getItem('w26'));G=x.G;me=x.me;G.sp=0;rd()}catch(e){}}
+let vb=[0,0,1000,500],mvd=0;const sv_=$('map'),pt={},vw=()=>sv_.setAttribute('viewBox',vb.join(' ')),
+u=e=>{const r=sv_.getBoundingClientRect(),k=Math.max(vb[2]/r.width,vb[3]/r.height);return[vb[0]+(e.clientX-r.left-(r.width-vb[2]/k)/2)*k,vb[1]+(e.clientY-r.top-(r.height-vb[3]/k)/2)*k,k]};
+function cv(){vb[2]=Math.max(120,Math.min(1000,vb[2]));vb[3]=vb[2]/2;vb[0]=Math.max(0,Math.min(1000-vb[2],vb[0]));vb[1]=Math.max(0,Math.min(500-vb[3],vb[1]));vw()}
+function zm(f,e){if(!f){vb=[0,0,1000,500];return vw()}const c=e?u(e):[vb[0]+vb[2]/2,vb[1]+vb[3]/2],nw=Math.max(120,Math.min(1000,vb[2]*f)),q=nw/vb[2];vb=[c[0]-(c[0]-vb[0])*q,c[1]-(c[1]-vb[1])*q,nw,nw/2];cv()}
+sv_.onwheel=e=>{e.preventDefault();zm(e.deltaY>0?1.15:.87,e)};
+sv_.onpointerdown=e=>{pt[e.pointerId]=[e.clientX,e.clientY];if(Object.keys(pt).length==1)mvd=0};
+sv_.onpointermove=e=>{const p=pt[e.pointerId];if(!p)return;const ks=Object.keys(pt);if(ks.length==1){const k=u(e)[2],dx=e.clientX-p[0],dy=e.clientY-p[1];mvd+=Math.abs(dx)+Math.abs(dy);vb[0]-=dx*k;vb[1]-=dy*k;cv();pt[e.pointerId]=[e.clientX,e.clientY]}else if(ks.length==2){const o=pt[ks.find(x=>x!=e.pointerId)],d0=Math.hypot(p[0]-o[0],p[1]-o[1]),d1=Math.hypot(e.clientX-o[0],e.clientY-o[1]);pt[e.pointerId]=[e.clientX,e.clientY];mvd+=99;if(d0>0&&d1>0)zm(d0/d1,{clientX:(e.clientX+o[0])/2,clientY:(e.clientY+o[1])/2})}};
+sv_.onpointerup=sv_.onpointercancel=sv_.onpointerleave=e=>{delete pt[e.pointerId]};
+const mkpc=()=>new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+const gather=p=>new Promise(r=>{if(p.iceGatheringState=='complete')return r();p.onicegatheringstatechange=()=>p.iceGatheringState=='complete'&&r();setTimeout(r,3000)});
+function setup(ch){dc=ch;ch.onopen=()=>{if(isH){$('hs').insertAdjacentHTML('afterbegin','<p>✅ 接続しました</p>')}else{$('js2').textContent='接続OK。参加リクエスト送信中…';snd({t:'p',c:me})}};
+ch.onclose=()=>{if(isH&&gc){delete G.pl[gc];gc=null;lg('相手が切断(AIに交代)')}};
+ch.onmessage=e=>{const m=JSON.parse(e.data);
+if(isH){if(m.t=='p'){if(!G.pl[m.c]&&owned(m.c).length){G.pl[m.c]='h2'.slice(0,0)||'g';gc=m.c;lg(N[m.c]+'にプレイヤー参加');bc();rd()}else snd({t:'no'})}else if(m.t=='c'&&gc)ex(gc,m.a,m.g),bc(),rd()}
+else{if(m.t=='s'){G=m.g;ov.classList.add('h');if(!sel)sel=me;rd()}else if(m.t=='no')$('js2').textContent='その国は使えません。戻って別の国を選んでください。'}}}
+$('mk').onclick=async()=>{pc=mkpc();setup(pc.createDataChannel('g'));await pc.setLocalDescription(await pc.createOffer());await gather(pc);$('o1').value=btoa(JSON.stringify(pc.localDescription))};
+$('cn').onclick=async()=>{try{await pc.setRemoteDescription(JSON.parse(atob($('i1').value.trim())))}catch(e){alert('コードが不正です')}};
+$('an').onclick=async()=>{try{pc=mkpc();pc.ondatachannel=e=>setup(e.channel);await pc.setRemoteDescription(JSON.parse(atob($('i2').value.trim())));await pc.setLocalDescription(await pc.createAnswer());await gather(pc);$('o2').value=btoa(JSON.stringify(pc.localDescription))}catch(e){alert('コードが不正です')}};
+</script></body></html>
